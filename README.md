@@ -32,7 +32,7 @@ In FD-PBD experiments, an intensity-modulated Gaussian pump laser beam heats the
 
 In Sun et al. (2023), **Equation (17)** approximates the probe beam deflection angle $\tilde{\theta}$ by assuming that the deflection is proportional to the surface slope evaluated at the probe center, with an effective $1/e^2$ beam radius:
 
-$$w_{\text{eff}} = \sqrt{w_{\text{pump}}^2 + w_{\text{probe}}^2}$$
+$$w_{\text{eff}} = \sqrt{w_{\text{pump}}^2 + w_{\text{probe}}^2} \tag{1}$$
 
 While computationally efficient and convenient, this approximation replaces the true wave-optical coherent interference of the probe beam across the split detector with a first-order Bessel kernel $J_1(k r_0)$. This repository quantifies the systematic error introduced by this approximation across modulation frequencies, beam offset distances, and thermal property fitting routines.
 
@@ -44,29 +44,29 @@ While computationally efficient and convenient, this approximation replaces the 
 
 For a semi-infinite isotropic medium with thermal conductivity $\Lambda$, volumetric heat capacity $C$, linear thermal expansion coefficient $\alpha_T$, and Poisson's ratio $\nu$, the thermal diffusivity is:
 
-$$D = \frac{\Lambda}{C}$$
+$$D = \frac{\Lambda}{C} \tag{2}$$
 
 In the low-frequency acoustic limit ($\omega^2 / v_{L,T}^2 \ll k^2$), the outward normal surface displacement in Hankel transform space $\tilde{Z}_{\text{iso-free}}(k, \omega)$ is given by Eq. (14) of Sun et al. (2023):
 
-$$\tilde{Z}_{\text{iso-free}}(k, \omega) = \frac{2(1+\nu)\alpha_T}{k + \zeta} \tilde{T}_{\text{bs}}(k, \omega)$$
+$$\tilde{Z}_{\text{iso-free}}(k, \omega) = \frac{2(1+\nu)\alpha_T}{k + \zeta} \tilde{T}_{\text{bs}}(k, \omega) \tag{3}$$
 
 where $\zeta = \sqrt{k^2 + i\omega / D}$. Under Gaussian pump heating with power amplitude $P_0$ and $1/e^2$ radius $w_{\text{pump}}$:
 
-$$\tilde{T}_{\text{bs}}(k, \omega) = \frac{P_0 \exp\left(-\frac{w_{\text{pump}}^2 k^2}{8}\right)}{\Lambda \zeta}$$
+$$\tilde{T}_{\text{bs}}(k, \omega) = \frac{P_0 \exp\left(-\frac{w_{\text{pump}}^2 k^2}{8}\right)}{\Lambda \zeta} \tag{4}$$
 
 Defining the point transfer function $H(k, \omega)$:
 
-$$H(k, \omega) = \frac{2(1+\nu)\alpha_T P_0}{\Lambda \zeta (k + \zeta)}$$
+$$H(k, \omega) = \frac{2(1+\nu)\alpha_T P_0}{\Lambda \zeta (k + \zeta)} \tag{5}$$
 
 the surface displacement spectrum becomes:
 
-$$\tilde{Z}_{\text{iso-free}}(k, \omega) = H(k, \omega) \exp\left(-\frac{w_{\text{pump}}^2 k^2}{8}\right)$$
+$$\tilde{Z}_{\text{iso-free}}(k, \omega) = H(k, \omega) \exp\left(-\frac{w_{\text{pump}}^2 k^2}{8}\right) \tag{6}$$
 
 ### Equation (17) Approximation (Center-Slope Convolution)
 
 Equation (17) convolves the surface slope with the probe intensity distribution by scaling the Gaussian damping with $w_{\text{eff}}^2 = w_{\text{pump}}^2 + w_{\text{probe}}^2$:
 
-$$\theta_{\text{eq17}}(r_0, \omega) = \frac{1}{\pi} \int_0^\infty H(k, \omega) \exp\left(-\frac{w_{\text{eff}}^2 k^2}{8}\right) J_1(k r_0) k^2 \, dk$$
+$$\theta_{\text{eq17}}(r_0, \omega) = \frac{1}{\pi} \int_0^\infty H(k, \omega) \exp\left(-\frac{w_{\text{eff}}^2 k^2}{8}\right) J_1(k r_0) k^2 \, dk \tag{7}$$
 
 Here, the spatial kernel is simply the first-order Bessel function of the first kind, $J_1(k r_0)$.
 
@@ -74,25 +74,47 @@ Here, the spatial kernel is simply the first-order Bessel function of the first 
 
 A rigorous wave-optics treatment models the reflection of a Gaussian probe beam:
 
-$$E_{\text{inc}}(x, y) = \exp\left(-\frac{(x - r_0)^2 + y^2}{w_{\text{probe}}^2}\right)$$
+$$E_{\text{inc}}(x, y) = \exp\left(-\frac{(x - r_0)^2 + y^2}{w_{\text{probe}}^2}\right) \tag{8}$$
 
-off the thermoelastically deformed surface $Z(x, y)$, producing a phase perturbation $\Delta E \approx 2i k_{\text{opt}} Z E_{\text{inc}}$. The reflected beam propagates to the far-field (back-pupil / Fourier plane), where it interferes on a split detector divided along the deflection axis.
+off the thermoelastically deformed surface $Z(x, y)$. Reflection imparts an optical phase perturbation $\phi(x, y) = 2 k_{\text{opt}} Z(x, y)$, where $k_{\text{opt}} = 2\pi / \lambda$. In the weak-perturbation limit ($2 k_{\text{opt}} |Z| \ll 1$), the perturbed reflected field $\delta E(x, y)$ at the sample surface is:
 
-Carrying out the two-dimensional Fourier integration analytically over the split halves yields the rigorous diffraction kernel $g(u, v)$:
+$$\delta E(x, y) = E_{\text{inc}}(x, y) \left(e^{2i k_{\text{opt}} Z(x, y)} - 1\right) \approx 2i k_{\text{opt}} Z(x, y) E_{\text{inc}}(x, y) \tag{9}$$
 
-$$g(u, v) = \frac{1}{\sqrt{\pi} u} \int_0^{\pi/2} \sin(v \cos\psi) \, \text{erf}(u \cos\psi) \, d\psi$$
+Propagation through the imaging optics to the far-field (back-pupil / Fourier plane) corresponds to a two-dimensional spatial Fourier transform. The unperturbed Fourier-plane optical field is:
+
+$$\tilde{E}_0(k_x, k_y) = \iint_{-\infty}^\infty E_{\text{inc}}(x, y) e^{-i(k_x x + k_y y)} \, dx \, dy = \pi w_{\text{probe}}^2 \exp\left(-\frac{w_{\text{probe}}^2 (k_x^2 + k_y^2)}{4}\right) e^{-i k_x r_0} \tag{10}$$
+
+and the Fourier-transformed perturbation field is:
+
+$$\delta \tilde{E}(k_x, k_y) = \iint_{-\infty}^\infty \delta E(x, y) e^{-i(k_x x + k_y y)} \, dx \, dy \tag{11}$$
+
+Interference between the unperturbed carrier field $\tilde{E}_0$ and the perturbation $\delta \tilde{E}$ produces a first-order differential intensity perturbation on the detector plane:
+
+$$\Delta I(k_x, k_y) = |\tilde{E}_0 + \delta \tilde{E}|^2 - |\tilde{E}_0|^2 \approx 2 \operatorname{Re}\left[\tilde{E}_0^*(k_x, k_y) \, \delta \tilde{E}(k_x, k_y)\right] \tag{12}$$
+
+A split-cell photodetector divided along the $y$-axis ($k_x = 0$) detects the differential optical power between the positive and negative halves of the Fourier plane:
+
+$$\Delta S = \int_{-\infty}^\infty dk_y \left[ \int_0^\infty dk_x \, \Delta I(k_x, k_y) - \int_{-\infty}^0 dk_x \, \Delta I(k_x, k_y) \right] \tag{13}$$
+
+Expressing the radially symmetric surface profile $Z(r)$ through its two-dimensional Fourier decomposition:
+
+$$Z(x, y) = \frac{1}{(2\pi)^2} \iint \tilde{Z}(\mathbf{k}') e^{i(k_x' x + k_y' y)} \, dk_x' dk_y' \tag{14}$$
+
+with spatial wavevector $\mathbf{k}' = (k \cos\psi, k \sin\psi)$, and integrating over the split detector half-planes analytically yields the dimensionless coherent diffraction kernel $g(u, v)$:
+
+$$g(u, v) = \frac{1}{\sqrt{\pi} u} \int_0^{\pi/2} \sin(v \cos\psi) \, \operatorname{erf}(u \cos\psi) \, d\psi \tag{15}$$
 
 where:
-- $u = \frac{w_{\text{probe}} k}{2\sqrt{2}}$
-- $v = k r_0$
+
+$$u = \frac{w_{\text{probe}} k}{2\sqrt{2}}, \qquad v = k r_0 \tag{16}$$
 
 In the point-probe limit ($w_{\text{probe}} \to 0$, $u \to 0$), the kernel simplifies to:
 
-$$\lim_{u \to 0} g(u, v) = J_1(v)$$
+$$\lim_{u \to 0} g(u, v) = J_1(v) \tag{17}$$
 
 The rigorous complex deflection angle is then computed via:
 
-$$\theta_{\text{rigorous}}(r_0, \omega) = \frac{1}{\pi} \int_0^\infty H(k, \omega) \exp\left(-\frac{w_{\text{eff}}^2 k^2}{8}\right) g\left(\frac{w_{\text{probe}} k}{2\sqrt{2}}, k r_0\right) k^2 \, dk$$
+$$\theta_{\text{rigorous}}(r_0, \omega) = \frac{1}{\pi} \int_0^\infty H(k, \omega) \exp\left(-\frac{w_{\text{eff}}^2 k^2}{8}\right) g\left(\frac{w_{\text{probe}} k}{2\sqrt{2}}, k r_0\right) k^2 \, dk \tag{18}$$
 
 ### 2D FFT Wave-Optics Simulation
 
@@ -101,7 +123,7 @@ To establish ground-truth validation without any 1D Hankel kernel assumptions, d
 2. Propagates the unperturbed field $E_{\text{inc}}$ and perturbed field $\delta E = 2i k_{\text{opt}} Z E_{\text{inc}}$ to the Fourier plane via 2D Fast Fourier Transform (`np.fft.fft2`).
 3. Evaluates the difference signal $\Delta S$ (positive minus negative $k_x$ half-planes) normalized by total power $S_{\text{tot}}$.
 4. Converts the normalized split-detector signal to deflection angle $\theta$ via Eq. (41) of Sun et al. (2023):
-   $$\frac{\Delta S}{S_{\text{tot}}} = \sqrt{8\pi} \left(\frac{w_{\text{probe}}}{\lambda}\right) \theta$$
+   $$\frac{\Delta S}{S_{\text{tot}}} = \sqrt{8\pi} \left(\frac{w_{\text{probe}}}{\lambda}\right) \theta \tag{19}$$
 
 ---
 
