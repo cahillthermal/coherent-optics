@@ -1,47 +1,42 @@
 """
 run_analysis.py
 ---------------
-Error analysis of Equation (17) approximation (center-slope of effective pump)
-in comparison to the ground truth of rigorous coherent diffraction for single-layer
-bare Nickel (Ni).
+Numerical analysis and plots of the complex correction factor for Frequency-Domain
+Probe Beam Deflection (FD-PBD) thermoelastic measurements on a single-layer Nickel (Ni) sample.
 
-Material properties (Ni):
-  - Thermal conductivity: Lambda = 90.0 W/(m K)
-  - Volumetric heat capacity: C = 3.96 J/(cm^3 K) = 3.96e6 J/(m^3 K)
-  - CTE: alpha_T = 13.0 ppm/K = 13.0e-6 1/K
-  - Poisson's ratio: nu = 0.31
-  - Thermal diffusivity: D = Lambda / C = 2.2727e-5 m^2/s
+The complex correction factor C is defined as:
+    C = theta_coherent / theta_eq17
+where:
+    - theta_coherent is the signal calculated using the coherent diffraction model (mode='rigorous')
+    - theta_eq17 is the signal calculated using the approximation of Eq. 17 of Sun et al. (mode='eq17')
 
-Methodology:
-  - Ground truth: Rigorous coherent diffraction of Gaussian probe beam by surface deformation,
-    interfering on a split detector in the Fourier plane.
-  - Approximation: Equation (17) / Center slope approximation with effective 1/e^2 beam radius
-    w_eff = sqrt(w_pump^2 + w_probe^2).
-  - Analysis window: spans a factor of 100 in frequency from fc / 10 to 10 * fc,
-    where fc is the characteristic frequency (position of maximum in |out-of-phase|).
-  - Ratio plotting: uses log scale for the y-axis (log-log plot).
+Cases analyzed:
+1) Pump and probe radii = 13.5 um, beam offset = 13.5 um:
+   Frequency range from 0.1 * fc to 10 * fc, where fc is the characteristic frequency (peak |out-of-phase|).
+   Phase plotted in units of radians.
+2) Pump and probe radii = 13.5 um, characteristic frequency fc:
+   Beam offsets from 10 to 50 um.
+   Phase plotted in units of radians.
+3) Beam offset = 13.5 um, characteristic frequency fc:
+   Probe radius varying from 0 to sqrt(2) * 13.5 um (~19.09 um) while keeping the RMS value of pump and probe radius
+   fixed at 13.5 um (i.e. sqrt((w_pump^2 + w_probe^2) / 2) = 13.5 um), so that w_pump decreases to zero.
+   Phase plotted in units of radians.
 """
 
 import sys
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.optimize import minimize_scalar
-from coherent_deflection import (
-    NI,
-    MaterialParams,
-    compute_pbd_theta,
-    simulate_2d_wave_optics,
-    fit_thermal_conductivity
-)
+from coherent_deflection import NI, compute_pbd_theta
 
-# Ensure UTF-8 output in Windows terminal
+# Ensure UTF-8 output in Windows console
 if sys.stdout.encoding != 'utf-8':
     try:
         sys.stdout.reconfigure(encoding='utf-8')
     except Exception:
         pass
 
-# Configure plot aesthetics
+# Configure matplotlib aesthetics
 plt.rcParams.update({
     'font.size': 11,
     'axes.labelsize': 12,
@@ -51,323 +46,350 @@ plt.rcParams.update({
     'legend.fontsize': 10,
     'figure.titlesize': 14,
     'lines.linewidth': 2.0,
-    'lines.markersize': 5,
     'grid.alpha': 0.3
 })
 
 
-def find_characteristic_frequency(r0: float, w0: float = 8.3e-6) -> tuple[float, float, float]:
+def find_characteristic_frequency(
+    r0: float = 13.5e-6,
+    w_pump: float = 13.5e-6,
+    w_probe: float = 13.5e-6
+) -> float:
     """
-    Finds the characteristic frequency fc where the out-of-phase signal |Y(f)| has a maximum.
-    Returns: (fc, X_at_fc, Y_at_fc)
+    Finds the characteristic thermal frequency fc where the out-of-phase
+    signal |Y(f)| has a maximum for the coherent diffraction model.
     """
-    # Fine frequency sweep to locate peak
     f_coarse = np.logspace(2.0, 6.0, 100)
-    th_coarse = compute_pbd_theta(NI, f_coarse, r0=r0, w_pump=w0, w_probe=w0, mode="rigorous")
+    th_coarse = compute_pbd_theta(NI, f_coarse, r0=r0, w_pump=w_pump, w_probe=w_probe, mode="rigorous")
     Y_coarse = np.imag(th_coarse)
     idx_max = np.argmax(np.abs(Y_coarse))
     f_guess = f_coarse[idx_max]
 
-    # Refine with 1D scalar minimization of -|Y(f)|
     res = minimize_scalar(
-        lambda log_f: -np.abs(np.imag(compute_pbd_theta(NI, np.exp(log_f), r0=r0, w_pump=w0, w_probe=w0, mode="rigorous"))),
+        lambda log_f: -np.abs(np.imag(compute_pbd_theta(
+            NI, np.exp(log_f), r0=r0, w_pump=w_pump, w_probe=w_probe, mode="rigorous"
+        ))),
         bounds=(np.log(f_guess * 0.5), np.log(f_guess * 2.0)),
         method='bounded'
     )
-    fc = np.exp(res.x)
-    th_peak = compute_pbd_theta(NI, fc, r0=r0, w_pump=w0, w_probe=w0, mode="rigorous")
-    return float(fc), float(np.real(th_peak)), float(np.imag(th_peak))
+    fc = float(np.exp(res.x))
+    return fc
 
 
-def analyze_ni_ratio_and_signals(offsets: list[float] = [19.6e-6, 9.8e-6], w0: float = 8.3e-6):
+def run_case_1(fc: float, w0: float = 13.5e-6, r0: float = 13.5e-6, n_pts: int = 100):
     """
-    Analyzes in-phase, out-of-phase, ratio (-X/Y on log y-axis), and error metrics
-    across a 100x frequency window [fc / 10, 10 * fc] for bare Ni.
+    Case 1:
+    Pump and probe radii = 13.5 um, beam offset = 13.5 um.
+    Frequencies from 0.1 * fc to 10 * fc.
+    Calculate amplitude and phase (radians) of C = theta_coherent / theta_eq17.
     """
-    print("=" * 95)
-    print("1. FREQUENCY RESPONSE & RATIO ANALYSIS FOR SINGLE-LAYER BARE NICKEL (Ni)")
-    print(f"   Lambda = {NI.Lambda:.1f} W/(m K), C = {NI.C:.2e} J/(m^3 K), D = {NI.D:.4e} m^2/s, CTE = {NI.alpha_T*1e6:.1f} ppm/K")
-    print("=" * 95)
+    print("=" * 85)
+    print("CASE 1: Frequency Dependence [0.1 * fc, 10 * fc]")
+    print(f"        w_pump = {w0*1e6:.1f} um, w_probe = {w0*1e6:.1f} um, offset r0 = {r0*1e6:.1f} um")
+    print(f"        Characteristic frequency fc = {fc:.1f} Hz ({fc/1e3:.2f} kHz)")
+    print("=" * 85)
 
-    fig, axes = plt.subplots(3, 2, figsize=(14, 12))
+    f_arr = np.logspace(np.log10(0.1 * fc), np.log10(10.0 * fc), n_pts)
+    th_rig = compute_pbd_theta(NI, f_arr, r0=r0, w_pump=w0, w_probe=w0, mode="rigorous")
+    th_eq17 = compute_pbd_theta(NI, f_arr, r0=r0, w_pump=w0, w_probe=w0, mode="eq17")
 
-    summary_records = []
+    C = th_rig / th_eq17
+    amp = np.abs(C)
+    phase_rad = np.angle(C)
 
-    for col, r0 in enumerate(offsets):
-        fc, X_fc, Y_fc = find_characteristic_frequency(r0, w0)
-        ratio_fc = np.abs(X_fc) / np.abs(Y_fc)
+    # Print numerical evaluation summary
+    print(f"{'Frequency (kHz)':<18} | {'f / fc':<10} | {'|C| (Amplitude)':<18} | {'Phase (radians)':<18} | {'Phase (deg)':<12}")
+    print("-" * 85)
+    check_freq_multipliers = [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0]
+    for mult in check_freq_multipliers:
+        f_val = mult * fc
+        idx = np.argmin(np.abs(f_arr - f_val))
+        print(f"{f_arr[idx]/1e3:<18.3f} | {f_arr[idx]/fc:<10.2f} | {amp[idx]:<18.5f} | {phase_rad[idx]:<+18.5f} | {np.degrees(phase_rad[idx]):<+12.3f}")
 
-        f_min = fc / 10.0
-        f_max = fc * 10.0
-        f_span = np.logspace(np.log10(f_min), np.log10(f_max), 50) # 50 points spanning 100x in freq
+    print(f"\nSummary for Case 1:")
+    print(f"  Amplitude range : [{np.min(amp):.5f}, {np.max(amp):.5f}]")
+    print(f"  Phase range (rad): [{np.min(phase_rad):+.5f}, {np.max(phase_rad):+.5f}] rad")
 
-        # Calculate Rigorous (Ground Truth) vs Eq. 17 (Approximation)
-        th_rig = compute_pbd_theta(NI, f_span, r0=r0, w_pump=w0, w_probe=w0, mode="rigorous")
-        th_eq17 = compute_pbd_theta(NI, f_span, r0=r0, w_pump=w0, w_probe=w0, mode="eq17")
-
-        X_rig = np.real(th_rig)
-        Y_rig = np.imag(th_rig)
-        ratio_rig = -X_rig / Y_rig
-
-        X_eq17 = np.real(th_eq17)
-        Y_eq17 = np.imag(th_eq17)
-        ratio_eq17 = -X_eq17 / Y_eq17
-
-        amp_rig = np.abs(th_rig)
-        amp_eq17 = np.abs(th_eq17)
-
-        phase_rig = np.angle(th_rig, deg=True)
-        phase_eq17 = np.angle(th_eq17, deg=True)
-
-        amp_err_eq17 = (amp_eq17 - amp_rig) / amp_rig * 100.0
-        phase_err_eq17 = phase_eq17 - phase_rig
-        ratio_err_eq17 = (ratio_eq17 - ratio_rig) / ratio_rig * 100.0
-
-        # Discrepancy at peak frequency fc
-        th_eq17_fc = compute_pbd_theta(NI, fc, r0=r0, w_pump=w0, w_probe=w0, mode="eq17")
-        err_amp_fc = (np.abs(th_eq17_fc) - np.abs(X_fc + 1j * Y_fc)) / np.abs(X_fc + 1j * Y_fc) * 100.0
-        err_phase_fc = np.angle(th_eq17_fc, deg=True) - np.angle(X_fc + 1j * Y_fc, deg=True)
-        ratio_eq17_fc = -np.real(th_eq17_fc) / np.imag(th_eq17_fc)
-        err_ratio_fc = (ratio_eq17_fc - ratio_fc) / ratio_fc * 100.0
-
-        summary_records.append({
-            'r0': r0,
-            'fc': fc,
-            'X_fc': X_fc,
-            'Y_fc': Y_fc,
-            'ratio_fc': ratio_fc,
-            'err_amp_fc': err_amp_fc,
-            'err_phase_fc': err_phase_fc,
-            'err_ratio_fc': err_ratio_fc,
-            'f_span': f_span,
-            'th_rig': th_rig,
-            'th_eq17': th_eq17,
-            'ratio_rig': ratio_rig,
-            'ratio_eq17': ratio_eq17
-        })
-
-        print(f"\nBeam Offset r0 = {r0*1e6:.1f} um (r0 / w0 = {r0/w0:.2f}):")
-        print(f"  Characteristic Frequency (out-of-phase maximum): fc = {fc:.1f} Hz")
-        print(f"  Analysis Window (100x span):                     [{f_min:.1f} Hz, {f_max:.1f} Hz]")
-        print(f"  In-phase signal at fc:                           X = {X_fc:+.4e} rad (positive)")
-        print(f"  Out-of-phase signal at fc:                       Y = {Y_fc:+.4e} rad (negative)")
-        print(f"  Opposite signs verified:                         X > 0 is {X_fc > 0}, Y < 0 is {Y_fc < 0}")
-        print(f"  Ratio |X| / |Y| at fc:                           {ratio_fc:.4f}  (cf. pi/2 = {np.pi/2:.4f})")
-        print(f"  At fc: Eq. 17 Amp Err = {err_amp_fc:+.2f}%, Phase Err = {err_phase_fc:+.3f} deg, Ratio Err = {err_ratio_fc:+.2f}%")
-
-        # Row 0: In-phase X and Out-of-phase Y
-        ax0 = axes[0, col]
-        ax0.semilogx(f_span, X_rig * 1e3, 'b-', label='Rigorous In-phase (X > 0)')
-        ax0.semilogx(f_span, Y_rig * 1e3, 'r-', label='Rigorous Out-of-phase (Y < 0)')
-        ax0.semilogx(f_span, X_eq17 * 1e3, 'b--', label='Eq. 17 In-phase')
-        ax0.semilogx(f_span, Y_eq17 * 1e3, 'r--', label='Eq. 17 Out-of-phase')
-        ax0.axvline(fc, color='gray', linestyle=':', label=f'fc = {fc:.0f} Hz')
-        ax0.set_title(f"Ni: In-phase & Out-of-phase (r0 = {r0*1e6:.1f} um)")
-        ax0.set_xlabel("Frequency (Hz)")
-        ax0.set_ylabel("Deflection Angle (mrad / W)")
-        ax0.grid(True)
-        ax0.legend()
-
-        # Row 1: Lock-in Ratio -X / Y on LOG-LOG Axes
-        ax1 = axes[1, col]
-        ax1.loglog(f_span, ratio_rig, 'k-', label='Rigorous Ground Truth')
-        ax1.loglog(f_span, ratio_eq17, 'b--', label='Eq. 17 Approximation')
-        ax1.axvline(fc, color='gray', linestyle=':', label=f'fc = {fc:.0f} Hz')
-        ax1.axhline(np.pi / 2.0, color='green', linestyle='-.', alpha=0.7, label='Ratio = pi/2')
-        ax1.set_title(f"Ni: Lock-in Ratio -X/Y (Log-Log) (r0 = {r0*1e6:.1f} um)")
-        ax1.set_xlabel("Frequency (Hz)")
-        ax1.set_ylabel("Ratio -X / Y (Log Scale)")
-        ax1.grid(True, which="both")
-        ax1.legend()
-
-        # Row 2: Relative Error of Eq. 17 vs. Rigorous
-        ax2 = axes[2, col]
-        ax2.semilogx(f_span, amp_err_eq17, 'b-o', markevery=4, label='Amplitude Error (%)')
-        ax2.semilogx(f_span, ratio_err_eq17, 'g-s', markevery=4, label='Ratio Error (%)')
-        ax2.axvline(fc, color='gray', linestyle=':')
-        ax2.set_title(f"Ni: Error in Eq. 17 vs Rigorous (r0 = {r0*1e6:.1f} um)")
-        ax2.set_xlabel("Frequency (Hz)")
-        ax2.set_ylabel("Error (%)")
-        ax2.grid(True)
-        ax2.legend()
-
-    plt.tight_layout()
-    fig.savefig("ni_fd_pbd_analysis.png", dpi=300)
-    print("\nSaved Ni frequency response & ratio figure to: ni_fd_pbd_analysis.png")
-    plt.close(fig)
-
-    return summary_records
+    return f_arr, amp, phase_rad, C
 
 
-def analyze_ni_thermal_conductivity_fitting(summary_records: list[dict], w0: float = 8.3e-6):
+def run_case_2(fc: float, w0: float = 13.5e-6, n_pts: int = 100):
     """
-    Fits thermal conductivity Lambda using Eq. (17) on the synthetic Rigorous data
-    over the 100x frequency window [fc / 10, 10 * fc].
-    Plots ratio and phase fits with log y-axis for ratio.
+    Case 2:
+    Pump and probe radii = 13.5 um, modulation frequency = fc.
+    Beam offset r0 varying between 10 and 50 um.
+    Calculate amplitude and phase (radians) of C = theta_coherent / theta_eq17.
     """
-    print("\n" + "=" * 95)
-    print("2. THERMAL CONDUCTIVITY FITTING OVER 100x FREQUENCY WINDOW [fc/10, 10*fc]")
-    print("=" * 95)
+    print("\n" + "=" * 85)
+    print("CASE 2: Beam Offset Dependence [10 um, 50 um] at Characteristic Frequency")
+    print(f"        w_pump = {w0*1e6:.1f} um, w_probe = {w0*1e6:.1f} um, f = fc = {fc:.1f} Hz")
+    print("=" * 85)
 
-    print(f"{'Offset r0':<12} | {'fc (Hz)':<10} | {'True Lambda':<14} | {'Phase Fit':<20} | {'-X/Y Ratio Fit':<20} | {'Y(f) Shape Fit':<20}")
-    print("-" * 105)
-
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-
-    for i, rec in enumerate(summary_records):
-        r0 = rec['r0']
-        fc = rec['fc']
-        f_span = rec['f_span']
-        th_rig = rec['th_rig']
-        th_eq17_true = rec['th_eq17']
-
-        fit_phase, err_phase = fit_thermal_conductivity(
-            NI, f_span, th_rig, w_pump=w0, w_probe=w0, r0=r0, fit_mode="phase"
-        )
-        fit_ratio, err_ratio = fit_thermal_conductivity(
-            NI, f_span, th_rig, w_pump=w0, w_probe=w0, r0=r0, fit_mode="ratio"
-        )
-        fit_y, err_y = fit_thermal_conductivity(
-            NI, f_span, th_rig, w_pump=w0, w_probe=w0, r0=r0, fit_mode="out_of_phase_normalized"
-        )
-
-        print(
-            f"{r0*1e6:<6.1f} um     | {fc:<10.0f} | {NI.Lambda:<14.3f} | "
-            f"{fit_phase:<7.3f} ({err_phase:+.2f}%)     | "
-            f"{fit_ratio:<7.3f} ({err_ratio:+.2f}%)     | "
-            f"{fit_y:<7.3f} ({err_y:+.2f}%)"
-        )
-
-        mat_fit_ratio = MaterialParams(name="Ni_fit_ratio", Lambda=fit_ratio, C=NI.C, alpha_T=NI.alpha_T, nu=NI.nu)
-        mat_fit_phase = MaterialParams(name="Ni_fit_phase", Lambda=fit_phase, C=NI.C, alpha_T=NI.alpha_T, nu=NI.nu)
-
-        th_eq17_fit_ratio = compute_pbd_theta(mat_fit_ratio, f_span, r0=r0, w_pump=w0, w_probe=w0, mode="eq17")
-        th_eq17_fit_phase = compute_pbd_theta(mat_fit_phase, f_span, r0=r0, w_pump=w0, w_probe=w0, mode="eq17")
-
-        # Row 0: Ratio -X / Y on LOG-LOG AXES (Log y-axis as requested)
-        ax_ratio = axes[0, i]
-        ratio_rig = -np.real(th_rig) / np.imag(th_rig)
-        ratio_true = -np.real(th_eq17_true) / np.imag(th_eq17_true)
-        ratio_fit = -np.real(th_eq17_fit_ratio) / np.imag(th_eq17_fit_ratio)
-
-        ax_ratio.loglog(f_span, ratio_rig, 'b-', label='Rigorous (Synthetic Ground Truth)')
-        ax_ratio.loglog(f_span, ratio_true, 'r--', label=f'Eq. 17 at True Lambda={NI.Lambda:.0f}')
-        ax_ratio.loglog(f_span, ratio_fit, 'g:', label=f'Eq. 17 Fitted Lambda={fit_ratio:.2f} ({err_ratio:+.1f}%)')
-        ax_ratio.axvline(fc, color='gray', linestyle=':', label=f'fc = {fc:.0f} Hz')
-        ax_ratio.set_title(f"Ni Ratio -X/Y (Log-Log) [fc/10, 10*fc] (r0={r0*1e6:.1f} um)")
-        ax_ratio.set_xlabel("Frequency (Hz)")
-        ax_ratio.set_ylabel("-X / Y Ratio (Log Scale)")
-        ax_ratio.grid(True, which="both")
-        ax_ratio.legend()
-
-        # Row 1: Phase (deg)
-        ax_phase = axes[1, i]
-        phase_rig = np.angle(th_rig, deg=True)
-        phase_true = np.angle(th_eq17_true, deg=True)
-        phase_fit = np.angle(th_eq17_fit_phase, deg=True)
-
-        ax_phase.semilogx(f_span, phase_rig, 'b-', label='Rigorous (Synthetic Ground Truth)')
-        ax_phase.semilogx(f_span, phase_true, 'r--', label=f'Eq. 17 at True Lambda={NI.Lambda:.0f}')
-        ax_phase.semilogx(f_span, phase_fit, 'g:', label=f'Eq. 17 Fitted Lambda={fit_phase:.2f} ({err_phase:+.1f}%)')
-        ax_phase.axvline(fc, color='gray', linestyle=':')
-        ax_phase.set_title(f"Ni Phase vs Freq [fc/10, 10*fc] (r0={r0*1e6:.1f} um)")
-        ax_phase.set_xlabel("Frequency (Hz)")
-        ax_phase.set_ylabel("Phase (deg)")
-        ax_phase.grid(True)
-        ax_phase.legend()
-
-    plt.tight_layout()
-    fig.savefig("ni_fit_comparison.png", dpi=300)
-    print("Saved Ni fitting comparison figure to: ni_fit_comparison.png")
-    plt.close(fig)
-
-
-def analyze_ni_offset_dependence(w0: float = 8.3e-6):
-    """
-    Analyzes error as a function of pump-probe beam offset r0 for Ni.
-    """
-    print("\n" + "=" * 95)
-    print("3. BEAM OFFSET DEPENDENCE FOR Ni (w0 = 8.3 um)")
-    print("=" * 95)
-
-    r0_arr = np.linspace(4.0e-6, 35.0e-6, 50)
-    # Evaluate at intermediate frequency f = 50 kHz
-    f_test = 50000.0
-
+    r0_arr = np.linspace(10.0e-6, 50.0e-6, n_pts)
     th_rig_list = []
     th_eq17_list = []
 
     for r in r0_arr:
-        th_rig_list.append(compute_pbd_theta(NI, f_test, r0=r, w_pump=w0, w_probe=w0, mode="rigorous"))
-        th_eq17_list.append(compute_pbd_theta(NI, f_test, r0=r, w_pump=w0, w_probe=w0, mode="eq17"))
+        th_rig_list.append(compute_pbd_theta(NI, fc, r0=r, w_pump=w0, w_probe=w0, mode="rigorous"))
+        th_eq17_list.append(compute_pbd_theta(NI, fc, r0=r, w_pump=w0, w_probe=w0, mode="eq17"))
 
     th_rig = np.array(th_rig_list)
     th_eq17 = np.array(th_eq17_list)
 
-    amp_err_eq17 = (np.abs(th_eq17) - np.abs(th_rig)) / np.abs(th_rig) * 100.0
-    phase_err_eq17 = np.angle(th_eq17, deg=True) - np.angle(th_rig, deg=True)
+    C = th_rig / th_eq17
+    amp = np.abs(C)
+    phase_rad = np.angle(C)
 
-    ratio_rig = -np.real(th_rig) / np.imag(th_rig)
-    ratio_eq17 = -np.real(th_eq17) / np.imag(th_eq17)
-    ratio_err_eq17 = (ratio_eq17 - ratio_rig) / ratio_rig * 100.0
+    # Print numerical evaluation summary
+    print(f"{'Offset r0 (um)':<18} | {'r0 / w0':<10} | {'|C| (Amplitude)':<18} | {'Phase (radians)':<18} | {'Phase (deg)':<12}")
+    print("-" * 85)
+    check_offsets = [10.0e-6, 13.5e-6, 20.0e-6, 30.0e-6, 40.0e-6, 50.0e-6]
+    for r_check in check_offsets:
+        idx = np.argmin(np.abs(r0_arr - r_check))
+        print(f"{r0_arr[idx]*1e6:<18.2f} | {r0_arr[idx]/w0:<10.2f} | {amp[idx]:<18.5f} | {phase_rad[idx]:<+18.5f} | {np.degrees(phase_rad[idx]):<+12.3f}")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
+    print(f"\nSummary for Case 2:")
+    print(f"  Amplitude range : [{np.min(amp):.5f}, {np.max(amp):.5f}]")
+    print(f"  Phase range (rad): [{np.min(phase_rad):+.5f}, {np.max(phase_rad):+.5f}] rad")
 
-    ax1.plot(r0_arr / w0, amp_err_eq17, 'b-o', markevery=3, label='Amplitude Error (%)')
-    ax1.plot(r0_arr / w0, ratio_err_eq17, 'g-s', markevery=3, label='Ratio Error (%)')
-    ax1.axvline(19.6 / 8.3, color='gray', linestyle=':', label='Standard r0 = 19.6 um (2.36 w0)')
-    ax1.axvline(9.8 / 8.3, color='orange', linestyle=':', label='Standard r0 = 9.8 um (1.18 w0)')
-    ax1.set_xlabel("Beam Offset r0 / w0")
-    ax1.set_ylabel("Error (%)")
-    ax1.set_title("Ni: Eq. 17 Error vs Beam Offset (f = 50 kHz)")
-    ax1.grid(True)
-    ax1.legend()
+    return r0_arr, amp, phase_rad, C
 
-    ax2.plot(r0_arr / w0, phase_err_eq17, 'b-o', markevery=3)
-    ax2.axvline(19.6 / 8.3, color='gray', linestyle=':')
-    ax2.axvline(9.8 / 8.3, color='orange', linestyle=':')
-    ax2.set_xlabel("Beam Offset r0 / w0")
-    ax2.set_ylabel("Phase Error (deg)")
-    ax2.set_title("Ni: Phase Error vs Beam Offset (f = 50 kHz)")
-    ax2.grid(True)
+
+def run_case_3(fc: float, r0: float = 13.5e-6, r_rms: float = 13.5e-6, n_pts: int = 100):
+    """
+    Case 3:
+    Beam offset = 13.5 um, modulation frequency = fc.
+    Probe radius w_probe varying from 0 to sqrt(2) * 13.5 um (~19.09 um).
+    RMS value of pump and probe radius fixed at 13.5 um:
+        sqrt((w_pump^2 + w_probe^2) / 2) = r_rms = 13.5 um
+        ==> w_pump = sqrt(2 * r_rms^2 - w_probe^2)
+        At w_probe = sqrt(2) * 13.5 um, w_pump = 0 um.
+    Calculate amplitude and phase (radians) of C = theta_coherent / theta_eq17.
+    """
+    w_probe_max = np.sqrt(2.0) * r_rms
+    print("\n" + "=" * 85)
+    print("CASE 3: Probe Radius Dependence [0 um, sqrt(2)*13.5 um] with Fixed RMS Radius = 13.5 um")
+    print(f"        Offset r0 = {r0*1e6:.1f} um, f = fc = {fc:.1f} Hz, r_rms = {r_rms*1e6:.1f} um")
+    print(f"        w_eff = sqrt(2) * r_rms = {np.sqrt(2)*r_rms*1e6:.2f} um (constant)")
+    print(f"        w_probe range: [0.0 um, {w_probe_max*1e6:.2f} um], w_pump range: [{w_probe_max*1e6:.2f} um, 0.0 um]")
+    print("=" * 85)
+
+    w_probe_arr = np.linspace(0.0, w_probe_max, n_pts)
+    w_pump_arr = np.sqrt(np.maximum(0.0, 2.0 * r_rms**2 - w_probe_arr**2))
+
+    th_rig_list = []
+    th_eq17_list = []
+
+    for wp, wb in zip(w_pump_arr, w_probe_arr):
+        th_rig_list.append(compute_pbd_theta(NI, fc, r0=r0, w_pump=wp, w_probe=wb, mode="rigorous"))
+        th_eq17_list.append(compute_pbd_theta(NI, fc, r0=r0, w_pump=wp, w_probe=wb, mode="eq17"))
+
+    th_rig = np.array(th_rig_list)
+    th_eq17 = np.array(th_eq17_list)
+
+    C = th_rig / th_eq17
+    amp = np.abs(C)
+    phase_rad = np.angle(C)
+
+    # Print numerical evaluation summary
+    print(f"{'w_probe (um)':<14} | {'w_pump (um)':<14} | {'RMS (um)':<10} | {'|C| (Amplitude)':<16} | {'Phase (rad)':<14} | {'Phase (deg)':<12}")
+    print("-" * 85)
+    check_w_probes = [0.0, 4.0e-6, 8.0e-6, 13.5e-6, 16.0e-6, w_probe_max]
+    for wb_check in check_w_probes:
+        idx = np.argmin(np.abs(w_probe_arr - wb_check))
+        rms_val = np.sqrt(0.5 * (w_pump_arr[idx]**2 + w_probe_arr[idx]**2))
+        print(f"{w_probe_arr[idx]*1e6:<14.2f} | {w_pump_arr[idx]*1e6:<14.2f} | {rms_val*1e6:<10.2f} | {amp[idx]:<16.5f} | {phase_rad[idx]:<+14.5f} | {np.degrees(phase_rad[idx]):<+12.3f}")
+
+    print(f"\nSummary for Case 3:")
+    print(f"  Amplitude range : [{np.min(amp):.5f}, {np.max(amp):.5f}]")
+    print(f"  Phase range (rad): [{np.min(phase_rad):+.5f}, {np.max(phase_rad):+.5f}] rad")
+    print(f"  At w_probe = 0  : |C| = {amp[0]:.6f}, phase = {phase_rad[0]:+.6f} rad (exact point-probe limit)")
+    print(f"  At w_probe = 13.5 um: |C| = {amp[np.argmin(np.abs(w_probe_arr - 13.5e-6))]:.5f}, phase = {phase_rad[np.argmin(np.abs(w_probe_arr - 13.5e-6))]:+.5f} rad (symmetric w_pump = w_probe)")
+    print(f"  At w_pump = 0   : |C| = {amp[-1]:.6f}, phase = {phase_rad[-1]:+.6f} rad (w_probe = sqrt(2)*13.5 um)")
+
+    return w_probe_arr, w_pump_arr, amp, phase_rad, C
+
+
+def plot_all_cases(case1_data, case2_data, case3_data, fc: float):
+    """
+    Plots amplitude and phase (in radians) of the correction factor for all three cases.
+    Generates a unified 3x2 figure as well as separate plots for each individual case.
+    """
+    f_arr, amp1, phase1, _ = case1_data
+    r0_arr, amp2, phase2, _ = case2_data
+    w_probe_arr, _, amp3, phase3, _ = case3_data
+
+    # --- Combined 3x2 Figure ---
+    fig, axes = plt.subplots(3, 2, figsize=(13, 13))
+
+    # Case 1: Frequency dependence
+    ax = axes[0, 0]
+    ax.semilogx(f_arr / 1e3, amp1, 'b-', lw=2.2, label=r'$|C(f)|$')
+    ax.axvline(fc / 1e3, color='gray', linestyle=':', label=f'$f_c$ = {fc/1e3:.2f} kHz')
+    ax.set_title(r"Case 1: Amplitude $|C|$ vs. Frequency ($w = 13.5\,\mu$m, $r_0 = 13.5\,\mu$m)")
+    ax.set_xlabel("Frequency (kHz)")
+    ax.set_ylabel(r"Amplitude $|C| = |\theta_{\rm coherent} / \theta_{\rm eq17}|$")
+    ax.grid(True)
+    ax.legend()
+
+    ax = axes[0, 1]
+    ax.semilogx(f_arr / 1e3, phase1, 'r-', lw=2.2, label=r'$\arg(C(f))$')
+    ax.axvline(fc / 1e3, color='gray', linestyle=':', label=f'$f_c$ = {fc/1e3:.2f} kHz')
+    ax.set_title(r"Case 1: Phase $\arg(C)$ vs. Frequency ($w = 13.5\,\mu$m, $r_0 = 13.5\,\mu$m)")
+    ax.set_xlabel("Frequency (kHz)")
+    ax.set_ylabel("Phase (radians)")
+    ax.grid(True)
+    ax.legend()
+
+    # Case 2: Offset dependence
+    ax = axes[1, 0]
+    ax.plot(r0_arr * 1e6, amp2, 'b-', lw=2.2, label=r'$|C(r_0)|$')
+    ax.axvline(13.5, color='gray', linestyle=':', label=r'$r_0 = 13.5\,\mu$m')
+    ax.set_title(r"Case 2: Amplitude $|C|$ vs. Beam Offset ($w = 13.5\,\mu$m, $f = f_c$)")
+    ax.set_xlabel(r"Beam Offset $r_0$ ($\mu$m)")
+    ax.set_ylabel(r"Amplitude $|C| = |\theta_{\rm coherent} / \theta_{\rm eq17}|$")
+    ax.grid(True)
+    ax.legend()
+
+    ax = axes[1, 1]
+    ax.plot(r0_arr * 1e6, phase2, 'r-', lw=2.2, label=r'$\arg(C(r_0))$')
+    ax.axvline(13.5, color='gray', linestyle=':', label=r'$r_0 = 13.5\,\mu$m')
+    ax.set_title(r"Case 2: Phase $\arg(C)$ vs. Beam Offset ($w = 13.5\,\mu$m, $f = f_c$)")
+    ax.set_xlabel(r"Beam Offset $r_0$ ($\mu$m)")
+    ax.set_ylabel("Phase (radians)")
+    ax.grid(True)
+    ax.legend()
+
+    # Case 3: Probe radius dependence
+    ax = axes[2, 0]
+    ax.plot(w_probe_arr * 1e6, amp3, 'b-', lw=2.2, label=r'$|C(w_{\rm probe})|$')
+    ax.axhline(1.0, color='gray', linestyle=':', label='Point probe limit (|C| = 1)')
+    ax.axvline(13.5, color='orange', linestyle='--', alpha=0.7, label=r'$w_{\rm probe} = 13.5\,\mu$m')
+    ax.set_title(r"Case 3: Amplitude $|C|$ vs. Probe Radius ($r_0 = 13.5\,\mu$m, $r_{\rm rms} = 13.5\,\mu$m)")
+    ax.set_xlabel(r"Probe Radius $w_{\rm probe}$ ($\mu$m)")
+    ax.set_ylabel(r"Amplitude $|C| = |\theta_{\rm coherent} / \theta_{\rm eq17}|$")
+    ax.grid(True)
+    ax.legend()
+
+    ax = axes[2, 1]
+    ax.plot(w_probe_arr * 1e6, phase3, 'r-', lw=2.2, label=r'$\arg(C(w_{\rm probe}))$')
+    ax.axhline(0.0, color='gray', linestyle=':', label='Point probe limit (phase = 0)')
+    ax.axvline(13.5, color='orange', linestyle='--', alpha=0.7, label=r'$w_{\rm probe} = 13.5\,\mu$m')
+    ax.set_title(r"Case 3: Phase $\arg(C)$ vs. Probe Radius ($r_0 = 13.5\,\mu$m, $r_{\rm rms} = 13.5\,\mu$m)")
+    ax.set_xlabel(r"Probe Radius $w_{\rm probe}$ ($\mu$m)")
+    ax.set_ylabel("Phase (radians)")
+    ax.grid(True)
+    ax.legend()
 
     plt.tight_layout()
-    fig.savefig("ni_offset_dependence.png", dpi=300)
-    print("Saved Ni offset dependence figure to: ni_offset_dependence.png")
+    fig.savefig("ni_correction_factor_analysis.png", dpi=300)
+    print("\nSaved combined 3-case figure to: ni_correction_factor_analysis.png")
     plt.close(fig)
 
-    for r_check in [9.8e-6, 19.6e-6]:
-        idx = np.argmin(np.abs(r0_arr - r_check))
-        print(f"  At offset r0 = {r_check*1e6:.1f} um ({r_check/w0:.2f} w0):")
-        print(f"    Eq. 17 vs. Rigorous: Amplitude Error = {amp_err_eq17[idx]:+.2f}%, Phase Error = {phase_err_eq17[idx]:+.3f} deg, Ratio Error = {ratio_err_eq17[idx]:+.2f}%")
+    # --- Individual Figures ---
+    # Case 1
+    fig1, (ax1a, ax1b) = plt.subplots(1, 2, figsize=(12, 4.8))
+    ax1a.semilogx(f_arr / 1e3, amp1, 'b-', lw=2.2)
+    ax1a.axvline(fc / 1e3, color='gray', linestyle=':', label=f'$f_c$ = {fc/1e3:.2f} kHz')
+    ax1a.set_title("Case 1: Amplitude vs Frequency")
+    ax1a.set_xlabel("Frequency (kHz)")
+    ax1a.set_ylabel(r"Amplitude $|C|$")
+    ax1a.grid(True)
+    ax1a.legend()
+
+    ax1b.semilogx(f_arr / 1e3, phase1, 'r-', lw=2.2)
+    ax1b.axvline(fc / 1e3, color='gray', linestyle=':', label=f'$f_c$ = {fc/1e3:.2f} kHz')
+    ax1b.set_title("Case 1: Phase vs Frequency")
+    ax1b.set_xlabel("Frequency (kHz)")
+    ax1b.set_ylabel("Phase (radians)")
+    ax1b.grid(True)
+    ax1b.legend()
+
+    plt.tight_layout()
+    fig1.savefig("case1_frequency_dependence.png", dpi=300)
+    print("Saved Case 1 figure to: case1_frequency_dependence.png")
+    plt.close(fig1)
+
+    # Case 2
+    fig2, (ax2a, ax2b) = plt.subplots(1, 2, figsize=(12, 4.8))
+    ax2a.plot(r0_arr * 1e6, amp2, 'b-', lw=2.2)
+    ax2a.axvline(13.5, color='gray', linestyle=':', label=r'$r_0 = 13.5\,\mu$m')
+    ax2a.set_title("Case 2: Amplitude vs Beam Offset")
+    ax2a.set_xlabel(r"Beam Offset $r_0$ ($\mu$m)")
+    ax2a.set_ylabel(r"Amplitude $|C|$")
+    ax2a.grid(True)
+    ax2a.legend()
+
+    ax2b.plot(r0_arr * 1e6, phase2, 'r-', lw=2.2)
+    ax2b.axvline(13.5, color='gray', linestyle=':', label=r'$r_0 = 13.5\,\mu$m')
+    ax2b.set_title("Case 2: Phase vs Beam Offset")
+    ax2b.set_xlabel(r"Beam Offset $r_0$ ($\mu$m)")
+    ax2b.set_ylabel("Phase (radians)")
+    ax2b.grid(True)
+    ax2b.legend()
+
+    plt.tight_layout()
+    fig2.savefig("case2_offset_dependence.png", dpi=300)
+    print("Saved Case 2 figure to: case2_offset_dependence.png")
+    plt.close(fig2)
+
+    # Case 3
+    fig3, (ax3a, ax3b) = plt.subplots(1, 2, figsize=(12, 4.8))
+    ax3a.plot(w_probe_arr * 1e6, amp3, 'b-', lw=2.2)
+    ax3a.axhline(1.0, color='gray', linestyle=':', label='Point-probe limit (|C| = 1)')
+    ax3a.axvline(13.5, color='orange', linestyle='--', alpha=0.7, label=r'$w_{\rm probe} = 13.5\,\mu$m')
+    ax3a.set_title(r"Case 3: Amplitude vs Probe Radius ($r_{\rm rms} = 13.5\,\mu$m)")
+    ax3a.set_xlabel(r"Probe Radius $w_{\rm probe}$ ($\mu$m)")
+    ax3a.set_ylabel(r"Amplitude $|C|$")
+    ax3a.grid(True)
+    ax3a.legend()
+
+    ax3b.plot(w_probe_arr * 1e6, phase3, 'r-', lw=2.2)
+    ax3b.axhline(0.0, color='gray', linestyle=':', label='Point-probe limit (phase = 0)')
+    ax3b.axvline(13.5, color='orange', linestyle='--', alpha=0.7, label=r'$w_{\rm probe} = 13.5\,\mu$m')
+    ax3b.set_title(r"Case 3: Phase vs Probe Radius ($r_{\rm rms} = 13.5\,\mu$m)")
+    ax3b.set_xlabel(r"Probe Radius $w_{\rm probe}$ ($\mu$m)")
+    ax3b.set_ylabel("Phase (radians)")
+    ax3b.grid(True)
+    ax3b.legend()
+
+    plt.tight_layout()
+    fig3.savefig("case3_probe_radius_dependence.png", dpi=300)
+    print("Saved Case 3 figure to: case3_probe_radius_dependence.png")
+    plt.close(fig3)
 
 
-def cross_validate_ni_2d_wave_optics(f: float = 50000.0, r0: float = 19.6e-6, w0: float = 8.3e-6):
-    """
-    Direct cross-validation with 2D FFT wave-optics simulation for Ni.
-    """
-    print("\n" + "=" * 95)
-    print("4. CROSS-VALIDATION: 1D HANKEL vs 2D FFT WAVE OPTICS (Ni, f = 50 kHz)")
-    print("=" * 95)
+def main():
+    print("#" * 85)
+    print("FD-PBD CORRECTION FACTOR ANALYSIS FOR SINGLE-LAYER NICKEL (Ni)")
+    print("Correction Factor C = theta_coherent / theta_eq17")
+    print("#" * 85)
 
-    th_1d_rig = compute_pbd_theta(NI, f, r0=r0, w_pump=w0, w_probe=w0, mode="rigorous")
-    th_1d_eq17 = compute_pbd_theta(NI, f, r0=r0, w_pump=w0, w_probe=w0, mode="eq17")
-    th_2d_fft = simulate_2d_wave_optics(NI, f, r0=r0, w_pump=w0, w_probe=w0, N=2048, L=160e-6)
+    # Base parameters for Case 1 and characteristic frequency
+    w0 = 13.5e-6
+    r0 = 13.5e-6
 
-    diff_fft_1d = (th_2d_fft - th_1d_rig) / th_1d_rig * 100.0
+    # Determine characteristic frequency fc
+    print("\nLocating characteristic frequency fc (peak |out-of-phase|)...")
+    fc = find_characteristic_frequency(r0=r0, w_pump=w0, w_probe=w0)
+    print(f"Determined characteristic frequency: fc = {fc:.1f} Hz ({fc/1e3:.2f} kHz)")
 
-    print(f"  1D Rigorous Coherent Deflection: {np.abs(th_1d_rig):.6e} rad, phase: {np.angle(th_1d_rig, deg=True):.3f} deg")
-    print(f"  2D FFT Wave-Optics Simulation:   {np.abs(th_2d_fft):.6e} rad, phase: {np.angle(th_2d_fft, deg=True):.3f} deg")
-    print(f"  Agreement between 1D and 2D:     Amplitude diff = {np.abs(diff_fft_1d):.2f}%")
-    print(f"  1D Eq. 17 Approximation:         {np.abs(th_1d_eq17):.6e} rad, phase: {np.angle(th_1d_eq17, deg=True):.3f} deg")
-    print(f"  Discrepancy (Eq. 17 vs 1D Rig):   Amp diff = {(np.abs(th_1d_eq17)-np.abs(th_1d_rig))/np.abs(th_1d_rig)*100:+.2f}%, Phase diff = {np.angle(th_1d_eq17, deg=True)-np.angle(th_1d_rig, deg=True):+.3f} deg")
+    # Execute Case 1
+    case1_data = run_case_1(fc=fc, w0=w0, r0=r0, n_pts=100)
+
+    # Execute Case 2
+    case2_data = run_case_2(fc=fc, w0=w0, n_pts=100)
+
+    # Execute Case 3
+    case3_data = run_case_3(fc=fc, r0=r0, r_rms=13.5e-6, n_pts=100)
+
+    # Generate all plots
+    plot_all_cases(case1_data, case2_data, case3_data, fc=fc)
+
+    print("\n" + "#" * 85)
+    print("ANALYSIS COMPLETE FOR ALL 3 CASES.")
+    print("#" * 85)
 
 
 if __name__ == "__main__":
-    records = analyze_ni_ratio_and_signals()
-    analyze_ni_thermal_conductivity_fitting(records)
-    analyze_ni_offset_dependence()
-    cross_validate_ni_2d_wave_optics()
-    print("\n" + "=" * 95)
-    print("NICKEL (Ni) COMPREHENSIVE ERROR ANALYSIS COMPLETE.")
-    print("=" * 95)
+    main()

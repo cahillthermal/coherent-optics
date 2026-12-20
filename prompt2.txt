@@ -1,0 +1,7 @@
+revise run_analysis.py to do numerical analysis and plots for the following cases and no others.  All cases use Ni single layer as the material under study.  Define a complex hcorrection factor as signal calculated using the coherent diffraction model divided by the signal calculated using the approximation of Eq. 17 of Sun et al.
+
+1) For pump and probe radii of 13.5 microns and beam offset of 13.5 microns, calculate and plot the amplitude and phase of the correction factor for a range of frequences from 10 times less than the characteristic frequency to 10 times the characteristic frequeny
+
+2) For pump and and probe radii of 13.5, calculate and plot the amplitude and phase of the correction factor for beam offsets between 10 and 50 microns at the characteristic frequency.
+
+3) For a beam offset of 13.5 microns and the characteristic frequency, calculate and plot the amplitude and phase of the correction factor for the probe radius varying from 0 to 19 microns while keeping the rms value of the pump and probe radius fixed at 19 microns.
